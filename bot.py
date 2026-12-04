@@ -49,10 +49,32 @@ def save_free_until(number: str, free_until: str):
     conn.commit()
     conn.close()
 
+# --- НОВАЯ ФУНКЦИЯ КЛАВИАТУРЫ С ЦВЕТАМИ ---
 def cars_keyboard():
     kb = InlineKeyboardBuilder()
+    now = datetime.now()
+    
+    conn = sqlite3.connect(DB)
+    rows = conn.execute("SELECT number, free_until FROM cars").fetchall()
+    conn.close()
+    
+    statuses = {row[0]: row[1] for row in rows}
+
     for n in NUMBERS:
-        kb.button(text=n, callback_data=f"car:{n}")
+        free_until_str = statuses.get(n)
+        is_free = False
+        
+        if free_until_str:
+            try:
+                free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
+                if free_until_dt <= now:
+                    is_free = True
+            except ValueError:
+                pass
+        
+        icon = "🟢" if is_free else "🔴"
+        kb.button(text=f"{icon} {n}", callback_data=f"car:{n}")
+        
     kb.adjust(2)
     return kb.as_markup()
 
@@ -78,12 +100,18 @@ def times_keyboard():
 
 @dp.message(Command("free"))
 async def cmd_free(message: Message):
-    await message.answer("Выберите машину:", reply_markup=cars_keyboard())
+    await message.answer(
+        "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
+        reply_markup=cars_keyboard()
+    )
 
 @dp.callback_query(F.data == "back:cars")
 async def back_to_cars(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    await callback.message.edit_text("Выберите машину:", reply_markup=cars_keyboard())
+    await callback.message.edit_text(
+        "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
+        reply_markup=cars_keyboard()
+    )
 
 @dp.callback_query(F.data == "back:dates")
 async def back_to_dates(callback: CallbackQuery, state: FSMContext):
@@ -120,18 +148,23 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
+# --- ОБНОВЛЕННАЯ ФУНКЦИЯ СОХРАНЕНИЯ ВРЕМЕНИ ---
 @dp.callback_query(F.data.startswith("time:"), FreeFlow.waiting_time)
 async def choose_time(callback: CallbackQuery, state: FSMContext):
     hour = int(callback.data.split(":")[1])
     data = await state.get_data()
     free_until = f"{data['date']} {hour:02d}:00"
+    
+    # Сохраняем в базу
     save_free_until(data["car_number"], free_until)
     await state.clear()
     
-    user_name = callback.from_user.full_name
+    # Возвращаем к списку с обновленными цветами
     await callback.message.edit_text(
-        f"✅ {data['car_number']} свободна до {free_until}\n"
-        f"👤 Отметил: {user_name}"
+        f"✅ {data['car_number']} отмечена свободной до {free_until}\n\n"
+        f"🟢 — свободна | 🔴 — занята\n"
+        f"Выберите машину:",
+        reply_markup=cars_keyboard()
     )
     await callback.answer("Сохранено")
 
