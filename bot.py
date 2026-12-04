@@ -40,10 +40,26 @@ def init_db():
     conn.commit()
     conn.close()
 
+def get_car_status(number: str):
+    conn = sqlite3.connect(DB)
+    row = conn.execute("SELECT free_until FROM cars WHERE number = ?", (number,)).fetchone()
+    conn.close()
+    
+    if not row or not row[0]:
+        return None
+    
+    free_until_str = row[0]
+    try:
+        free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
+        if free_until_dt >= datetime.now():
+            return free_until_str
+    except ValueError:
+        pass
+    return None
+
 def save_free_until(number: str, free_until: str):
     conn = sqlite3.connect(DB)
-    conn.execute("UPDATE cars SET free_until = ? WHERE number = ?",
-                 (free_until, number))
+    conn.execute("UPDATE cars SET free_until = ? WHERE number = ?", (free_until, number))
     conn.commit()
     conn.close()
 
@@ -53,7 +69,6 @@ def reset_car(number: str):
     conn.commit()
     conn.close()
 
-# ИСПРАВЛЕННАЯ ЛОГИКА ЦВЕТОВ
 def cars_keyboard():
     kb = InlineKeyboardBuilder()
     now = datetime.now()
@@ -71,7 +86,6 @@ def cars_keyboard():
         if free_until_str:
             try:
                 free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
-                # МАШИНА ЗЕЛЕНАЯ, ЕСЛИ ВРЕМЯ ОСВОБОЖДЕНИЯ ЕЩЕ НЕ НАСТУПИЛО (или равно текущему)
                 if free_until_dt >= now:
                     is_free = True
             except ValueError:
@@ -127,14 +141,23 @@ async def back_to_dates(callback: CallbackQuery, state: FSMContext):
         reply_markup=dates_keyboard()
     )
 
-# ДОБАВЛЕНА КНОПКА СБРОСА (СДЕЛАТЬ ЗАНЯТОЙ)
 @dp.callback_query(F.data.startswith("car:"))
 async def choose_car(callback: CallbackQuery, state: FSMContext):
     number = callback.data.split(":", 1)[1]
     await state.update_data(car_number=number)
+    
+    # Получаем текущий статус
+    status_time = get_car_status(number)
+    
+    # Формируем текст
+    if status_time:
+        status_text = f"🟢 Машина свободна до: {status_time}"
+    else:
+        status_text = "🔴 Машина занята (нет данных о времени освобождения)"
+
     await state.set_state(FreeFlow.waiting_date)
     
-    # Создаем клавиатуру с выбором даты и кнопкой сброса
+    # Клавиатура
     kb = InlineKeyboardBuilder()
     today = datetime.now()
     for i in range(7):
@@ -148,7 +171,8 @@ async def choose_car(callback: CallbackQuery, state: FSMContext):
     kb.adjust(2, 2, 2, 1, 1, 1)
 
     await callback.message.edit_text(
-        f"Машина {number}.\nВыберите дату, до которой она свободна, или нажмите «Сделать занятой»:",
+        f"{status_text}\n\n"
+        f"Машина {number}. Выберите новую дату, до которой она свободна:",
         reply_markup=kb.as_markup()
     )
     await callback.answer()
