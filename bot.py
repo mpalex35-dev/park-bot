@@ -11,11 +11,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 
-# Берем токен из переменных Railway
 TOKEN = os.getenv("BOT_TOKEN")
 DB = "park.db"
 
-# Ваши номера (без 9298)
 NUMBERS = [
     "5395HA4", "5353HA4", "5384HA4", "5387HA4", "5388HA4",
     "5368HA4", "5371HA4", "5378HA4", "5386HA4", "5416HA4",
@@ -49,7 +47,13 @@ def save_free_until(number: str, free_until: str):
     conn.commit()
     conn.close()
 
-# --- НОВАЯ ФУНКЦИЯ КЛАВИАТУРЫ С ЦВЕТАМИ ---
+def reset_car(number: str):
+    conn = sqlite3.connect(DB)
+    conn.execute("UPDATE cars SET free_until = NULL WHERE number = ?", (number,))
+    conn.commit()
+    conn.close()
+
+# ИСПРАВЛЕННАЯ ЛОГИКА ЦВЕТОВ
 def cars_keyboard():
     kb = InlineKeyboardBuilder()
     now = datetime.now()
@@ -67,7 +71,8 @@ def cars_keyboard():
         if free_until_str:
             try:
                 free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
-                if free_until_dt <= now:
+                # МАШИНА ЗЕЛЕНАЯ, ЕСЛИ ВРЕМЯ ОСВОБОЖДЕНИЯ ЕЩЕ НЕ НАСТУПИЛО (или равно текущему)
+                if free_until_dt >= now:
                     is_free = True
             except ValueError:
                 pass
@@ -122,16 +127,44 @@ async def back_to_dates(callback: CallbackQuery, state: FSMContext):
         reply_markup=dates_keyboard()
     )
 
+# ДОБАВЛЕНА КНОПКА СБРОСА (СДЕЛАТЬ ЗАНЯТОЙ)
 @dp.callback_query(F.data.startswith("car:"))
 async def choose_car(callback: CallbackQuery, state: FSMContext):
     number = callback.data.split(":", 1)[1]
     await state.update_data(car_number=number)
     await state.set_state(FreeFlow.waiting_date)
+    
+    # Создаем клавиатуру с выбором даты и кнопкой сброса
+    kb = InlineKeyboardBuilder()
+    today = datetime.now()
+    for i in range(7):
+        d = today + timedelta(days=i)
+        label = ["Сегодня", "Завтра"][i] if i < 2 else d.strftime("%d.%m")
+        label = f"{label} ({d.strftime('%d.%m')})" if i < 2 else label
+        kb.button(text=label, callback_data=f"date:{i}")
+    
+    kb.button(text="🔴 Сделать ЗАНЯТОЙ", callback_data=f"reset:{number}")
+    kb.button(text="⬅️ Назад", callback_data="back:cars")
+    kb.adjust(2, 2, 2, 1, 1, 1)
+
     await callback.message.edit_text(
-        f"Машина {number}.\nВыберите дату, до которой она свободна:",
-        reply_markup=dates_keyboard()
+        f"Машина {number}.\nВыберите дату, до которой она свободна, или нажмите «Сделать занятой»:",
+        reply_markup=kb.as_markup()
     )
     await callback.answer()
+
+@dp.callback_query(F.data.startswith("reset:"))
+async def reset_car_handler(callback: CallbackQuery, state: FSMContext):
+    number = callback.data.split(":", 1)[1]
+    reset_car(number)
+    await state.clear()
+    await callback.message.edit_text(
+        f"✅ {number} снова в работе (занята).\n\n"
+        f"🟢 — свободна | 🔴 — занята\n"
+        f"Выберите машину:",
+        reply_markup=cars_keyboard()
+    )
+    await callback.answer("Сброшено")
 
 @dp.callback_query(F.data.startswith("date:"), FreeFlow.waiting_date)
 async def choose_date(callback: CallbackQuery, state: FSMContext):
@@ -148,18 +181,15 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ОБНОВЛЕННАЯ ФУНКЦИЯ СОХРАНЕНИЯ ВРЕМЕНИ ---
 @dp.callback_query(F.data.startswith("time:"), FreeFlow.waiting_time)
 async def choose_time(callback: CallbackQuery, state: FSMContext):
     hour = int(callback.data.split(":")[1])
     data = await state.get_data()
     free_until = f"{data['date']} {hour:02d}:00"
     
-    # Сохраняем в базу
     save_free_until(data["car_number"], free_until)
     await state.clear()
     
-    # Возвращаем к списку с обновленными цветами
     await callback.message.edit_text(
         f"✅ {data['car_number']} отмечена свободной до {free_until}\n\n"
         f"🟢 — свободна | 🔴 — занята\n"
