@@ -1,7 +1,7 @@
 import os
 import sqlite3
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -27,6 +27,10 @@ class FreeFlow(StatesGroup):
     waiting_date = State()
     waiting_time = State()
 
+# ФУНКЦИЯ ПРАВИЛЬНОГО ВРЕМЕНИ (Минск, UTC+3)
+def get_now():
+    return datetime.now(timezone.utc) + timedelta(hours=3)
+
 def init_db():
     conn = sqlite3.connect(DB)
     conn.execute("""
@@ -51,7 +55,7 @@ def get_car_status(number: str):
     free_until_str = row[0]
     try:
         free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
-        if free_until_dt >= datetime.now():
+        if free_until_dt >= get_now():
             return free_until_str
     except ValueError:
         pass
@@ -71,7 +75,7 @@ def reset_car(number: str):
 
 def cars_keyboard():
     kb = InlineKeyboardBuilder()
-    now = datetime.now()
+    now = get_now()
     
     conn = sqlite3.connect(DB)
     rows = conn.execute("SELECT number, free_until FROM cars").fetchall()
@@ -94,17 +98,19 @@ def cars_keyboard():
         icon = "🟢" if is_free else "🔴"
         kb.button(text=f"{icon} {n}", callback_data=f"car:{n}")
         
-    kb.adjust(2)
+    kb.button(text="🔄 Обновить список", callback_data="refresh_list")
+    kb.adjust(2, 2, 2, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 def dates_keyboard():
     kb = InlineKeyboardBuilder()
-    today = datetime.now()
+    today = get_now()
     for i in range(7):
         d = today + timedelta(days=i)
+        date_str = d.strftime("%d.%m.%Y")
         label = ["Сегодня", "Завтра"][i] if i < 2 else d.strftime("%d.%m")
         label = f"{label} ({d.strftime('%d.%m')})" if i < 2 else label
-        kb.button(text=label, callback_data=f"date:{i}")
+        kb.button(text=label, callback_data=f"date:{date_str}")
     kb.button(text="⬅️ Назад", callback_data="back:cars")
     kb.adjust(2, 2, 2, 1, 1)
     return kb.as_markup()
@@ -123,6 +129,14 @@ async def cmd_free(message: Message):
         "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
         reply_markup=cars_keyboard()
     )
+
+@dp.callback_query(F.data == "refresh_list")
+async def refresh_list(callback: CallbackQuery):
+    await callback.message.edit_text(
+        "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
+        reply_markup=cars_keyboard()
+    )
+    await callback.answer("Список обновлен!")
 
 @dp.callback_query(F.data == "back:cars")
 async def back_to_cars(callback: CallbackQuery, state: FSMContext):
@@ -156,12 +170,13 @@ async def choose_car(callback: CallbackQuery, state: FSMContext):
     await state.set_state(FreeFlow.waiting_date)
     
     kb = InlineKeyboardBuilder()
-    today = datetime.now()
+    today = get_now()
     for i in range(7):
         d = today + timedelta(days=i)
+        date_str = d.strftime("%d.%m.%Y")
         label = ["Сегодня", "Завтра"][i] if i < 2 else d.strftime("%d.%m")
         label = f"{label} ({d.strftime('%d.%m')})" if i < 2 else label
-        kb.button(text=label, callback_data=f"date:{i}")
+        kb.button(text=label, callback_data=f"date:{date_str}")
     
     kb.button(text="🔴 Сделать ЗАНЯТОЙ", callback_data=f"reset:{number}")
     kb.button(text="⬅️ Назад", callback_data="back:cars")
@@ -189,12 +204,11 @@ async def reset_car_handler(callback: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data.startswith("date:"), FreeFlow.waiting_date)
 async def choose_date(callback: CallbackQuery, state: FSMContext):
-    offset = int(callback.data.split(":")[1])
-    target = datetime.now() + timedelta(days=offset)
-    date_str = target.strftime("%d.%m.%Y")
+    date_str = callback.data.split(":", 1)[1] 
     await state.update_data(date=date_str)
     await state.set_state(FreeFlow.waiting_time)
     data = await state.get_data()
+    
     await callback.message.edit_text(
         f"Машина {data['car_number']}, дата {date_str}.\n"
         f"Выберите час:",
