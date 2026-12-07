@@ -27,7 +27,6 @@ class FreeFlow(StatesGroup):
     waiting_date = State()
     waiting_time = State()
 
-# ФУНКЦИЯ ПРАВИЛЬНОГО ВРЕМЕНИ (Минск, UTC+3)
 def get_now():
     return datetime.now(timezone.utc) + timedelta(hours=3)
 
@@ -130,10 +129,11 @@ async def cmd_free(message: Message):
         reply_markup=cars_keyboard()
     )
 
+# ИСПРАВЛЕННАЯ ФУНКЦИЯ ОБНОВЛЕНИЯ
 @dp.callback_query(F.data == "refresh_list")
 async def refresh_list(callback: CallbackQuery):
     await callback.message.edit_text(
-        "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
+        "🟢 — свободна | 🔴 — занята\nВыберите машину:\u200b", # \u200b - невидимый пробел
         reply_markup=cars_keyboard()
     )
     await callback.answer("Список обновлен!")
@@ -142,7 +142,7 @@ async def refresh_list(callback: CallbackQuery):
 async def back_to_cars(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
-        "🟢 — свободна | 🔴 — занята\nВыберите машину:", 
+        "🟢 — свободна | 🔴 — занята\nВыберите машину:\u200b", # И здесь тоже добавим
         reply_markup=cars_keyboard()
     )
 
@@ -197,7 +197,7 @@ async def reset_car_handler(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         f"✅ {number} снова в работе (занята).\n\n"
         f"🟢 — свободна | 🔴 — занята\n"
-        f"Выберите машину:",
+        f"Выберите машину:\u200b",
         reply_markup=cars_keyboard()
     )
     await callback.answer("Сброшено")
@@ -228,7 +228,7 @@ async def choose_time(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         f"✅ {data['car_number']} свободна до {free_until}\n\n"
         f"🟢 — свободна | 🔴 — занята\n"
-        f"Выберите машину:",
+        f"Выберите машину:\u200b",
         reply_markup=cars_keyboard()
     )
     await callback.answer("Сохранено")
