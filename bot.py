@@ -1,7 +1,7 @@
 import os
 import sqlite3
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -27,10 +27,6 @@ class FreeFlow(StatesGroup):
     waiting_date = State()
     waiting_time = State()
 
-# ДОБАВЛЕНА ФУНКЦИЯ ПРАВИЛЬНОГО ВРЕМЕНИ (Минск, UTC+3)
-def get_now():
-    return datetime.now(timezone.utc) + timedelta(hours=3)
-
 def init_db():
     conn = sqlite3.connect(DB)
     conn.execute("""
@@ -55,7 +51,7 @@ def get_car_status(number: str):
     free_until_str = row[0]
     try:
         free_until_dt = datetime.strptime(free_until_str, "%d.%m.%Y %H:%M")
-        if free_until_dt >= get_now(): # ИСПОЛЬЗУЕМ НАШЕ ВРЕМЯ
+        if free_until_dt >= datetime.now():
             return free_until_str
     except ValueError:
         pass
@@ -75,7 +71,7 @@ def reset_car(number: str):
 
 def cars_keyboard():
     kb = InlineKeyboardBuilder()
-    now = get_now() # ИСПОЛЬЗУЕМ НАШЕ ВРЕМЯ
+    now = datetime.now()
     
     conn = sqlite3.connect(DB)
     rows = conn.execute("SELECT number, free_until FROM cars").fetchall()
@@ -103,7 +99,7 @@ def cars_keyboard():
 
 def dates_keyboard():
     kb = InlineKeyboardBuilder()
-    today = get_now() # ИСПОЛЬЗУЕМ НАШЕ ВРЕМЯ
+    today = datetime.now()
     for i in range(7):
         d = today + timedelta(days=i)
         label = ["Сегодня", "Завтра"][i] if i < 2 else d.strftime("%d.%m")
@@ -160,7 +156,7 @@ async def choose_car(callback: CallbackQuery, state: FSMContext):
     await state.set_state(FreeFlow.waiting_date)
     
     kb = InlineKeyboardBuilder()
-    today = get_now() # ИСПОЛЬЗУЕМ НАШЕ ВРЕМЯ
+    today = datetime.now()
     for i in range(7):
         d = today + timedelta(days=i)
         label = ["Сегодня", "Завтра"][i] if i < 2 else d.strftime("%d.%m")
@@ -194,7 +190,7 @@ async def reset_car_handler(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data.startswith("date:"), FreeFlow.waiting_date)
 async def choose_date(callback: CallbackQuery, state: FSMContext):
     offset = int(callback.data.split(":")[1])
-    target = get_now() + timedelta(days=offset) # ИСПОЛЬЗУЕМ НАШЕ ВРЕМЯ
+    target = datetime.now() + timedelta(days=offset)
     date_str = target.strftime("%d.%m.%Y")
     await state.update_data(date=date_str)
     await state.set_state(FreeFlow.waiting_time)
